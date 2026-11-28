@@ -1298,7 +1298,10 @@ function mapOutcomeGuidance(code){
   };
 }
 
-async function fetchRows(table){let{data,error}=await supabaseClient.from(table).select('*');if(error)throw new Error(`${table}: ${error.message}`);return data||[]}
+async function fetchRows(table){let query=supabaseClient.from(table).select('*');
+  // Only download the audit entries the portal displays (same rule as auditVisible); row-level change entries stay in the database.
+  if(table==='audit_log')query=query.or('table_name.eq.reports,action.in.(section_save,city_correction,comment_added,comment_resolved)');
+  let{data,error}=await query;if(error)throw new Error(`${table}: ${error.message}`);return data||[]}
 
 async function resolvePortalUser(authUser){
   if(!authUser)return null;
@@ -1361,6 +1364,8 @@ async function loadPortalData(portalUser){
     r.reviewComments=(server.review_comments||[]).filter(c=>c.report_id===row.id).map(c=>({...c,createdByName:userById[c.created_by]?.name||''})).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
     return r;
   });
+  // Keep reports in quarter order (Q1→Q4) so charts and "latest/last quarter" logic don't depend on database row order.
+  {let periodOrder=new Map(periods.map((p,i)=>[p.id,i]));reports.sort((a,b)=>(periodOrder.get(a.periodId)??1e9)-(periodOrder.get(b.periodId)??1e9))}
   let reportByServerId=Object.fromEntries(reports.map(r=>[r.id,r]));
   let notificationMap=new Map();server.notifications.sort((a,b)=>b.created_at.localeCompare(a.created_at)).forEach(x=>{let key=[x.report_id||'',x.notification_type,x.title,x.message].join('|');if(!notificationMap.has(key))notificationMap.set(key,{id:x.id,userRole:portalUser.role,title:x.title,message:x.message,reportId:x.report_id||'',at:x.created_at,read:Boolean(x.read_at),readAt:x.read_at,type:x.notification_type})});let notifications=[...notificationMap.values()];
   let activity=server.audit_log.filter(auditVisible).sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(a=>({id:String(a.id),at:a.created_at,actor:userById[a.actor_id]?.name||'Portal user',email:userById[a.actor_id]?.email||'',role:userById[a.actor_id]?.role||'',action:a.reason||`${a.action[0].toUpperCase()+a.action.slice(1)} ${a.table_name.replaceAll('_',' ')}`,reportId:a.report_id||'',programId:a.report_id?reportByServerId[a.report_id]?.programId||'':'',periodId:a.report_id?reportByServerId[a.report_id]?.periodId||'':'',detail:a.reason||''}));
